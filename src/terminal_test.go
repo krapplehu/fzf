@@ -1086,3 +1086,160 @@ func TestNextValueRepeated(t *testing.T) {
 		t.Errorf("got %q, want %q", strings.Join(got, " "), want)
 	}
 }
+
+func TestAddClickHeaderAndFooterWordUnicode(t *testing.T) {
+	t.Run("header CJK", func(t *testing.T) {
+		// 1-based columns: 1-2:日 3-4:本 5-6:語 7:' ' 8:'f' 9:'o' 10:'o'
+		term := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			header0:           []string{"日本語 foo"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 8,
+		}
+		env := term.addClickHeaderWord(nil)
+		if len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=foo" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("col 8 ('f'): got %v, want [FZF_CLICK_HEADER_WORD=foo FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+	})
+
+	t.Run("header accented Latin", func(t *testing.T) {
+		// 1-based columns: 1:c 2:a 3:f 4:é 5:' ' 6:b 7:a 8:r
+		term := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			header0:           []string{"café bar"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 8,
+		}
+		env := term.addClickHeaderWord(nil)
+		if len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=bar" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("col 8 ('r'): got %v, want [FZF_CLICK_HEADER_WORD=bar FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+		term.clickHeaderColumn = 5 // space between "café" and "bar"
+		if envSpace := term.addClickHeaderWord(nil); len(envSpace) != 0 {
+			t.Errorf("col 5 (space): got %v, want []", envSpace)
+		}
+	})
+
+	t.Run("header custom delimiter leading spaces", func(t *testing.T) {
+		delim := ":"
+		// 1-based columns: 1-2:' ' 3-5:foo 6:':' 7-8:' ' 9-11:bar
+		term := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			delimiter:         Delimiter{str: &delim},
+			header0:           []string{"  foo:  bar"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 7, // leading space in second token "  bar"
+		}
+		if env := term.addClickHeaderWord(nil); len(env) != 0 {
+			t.Errorf("col 7 (leading space): got %v, want []", env)
+		}
+		term.clickHeaderColumn = 9 // 'b' of "  bar"
+		if env := term.addClickHeaderWord(nil); len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=  bar" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("col 9 ('b'): got %v, want [FZF_CLICK_HEADER_WORD=  bar FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+	})
+
+	t.Run("header multibyte leading whitespace and tabs and ANSI", func(t *testing.T) {
+		delim := ":"
+		// "日本語:\u3000bar" -> cols 1-6:日本語, 7:':', 8-9:'　' (3 bytes, width 2), 10-12:bar
+		term := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			delimiter:         Delimiter{str: &delim},
+			header0:           []string{"\x1b[31m日本語\x1b[m:\u3000bar"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 9, // second cell of U+3000 ideographic space
+		}
+		if env := term.addClickHeaderWord(nil); len(env) != 0 {
+			t.Errorf("col 9 (ideographic space): got %v, want []", env)
+		}
+		term.clickHeaderColumn = 10 // 'b' of "\u3000bar"
+		if env := term.addClickHeaderWord(nil); len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=\u3000bar" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("col 10 ('b'): got %v, want [FZF_CLICK_HEADER_WORD=\u3000bar FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+
+		// Tab after CJK ("日本語\tfoo"): 1-6:日本語, 7-8:tab->col8, 9-11:foo
+		tabTerm := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			header0:           []string{"日本語\tfoo"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 9,
+		}
+		if env := tabTerm.addClickHeaderWord(nil); len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=foo" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("tab col 9 ('f'): got %v, want [FZF_CLICK_HEADER_WORD=foo FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+
+		// Combining mark ("e\u0301 foo"): 1:é(2 runes, width 1), 2:' ', 3-5:foo
+		combTerm := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			header0:           []string{"e\u0301 foo"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 3,
+		}
+		if env := combTerm.addClickHeaderWord(nil); len(env) != 2 || env[0] != "FZF_CLICK_HEADER_WORD=foo" || env[1] != "FZF_CLICK_HEADER_NTH=2.." {
+			t.Errorf("combining col 3 ('f'): got %v, want [FZF_CLICK_HEADER_WORD=foo FZF_CLICK_HEADER_NTH=2..]", env)
+		}
+
+		// Raw invalid-UTF-8 delimiter byte must not panic when bisecting multibyte UTF-8
+		rawDelim := "\x97"
+		rawTerm := &Terminal{
+			tabstop:           8,
+			layout:            layoutReverse,
+			delimiter:         Delimiter{str: &rawDelim},
+			header0:           []string{"日日"},
+			clickHeaderLine:   1,
+			clickHeaderColumn: 8,
+		}
+		_ = rawTerm.addClickHeaderWord(nil)
+	})
+
+	t.Run("footer CJK and spaces and tabs", func(t *testing.T) {
+		term := &Terminal{
+			tabstop:           8,
+			footer:            []string{"日本語 中文 foo"},
+			clickFooterLine:   1,
+			clickFooterColumn: 13, // 'f' of "foo": 1-6:日本語, 7:' ', 8-11:中文, 12:' ', 13-15:foo
+		}
+		if env := term.addClickFooterWord(nil); len(env) != 1 || env[0] != "FZF_CLICK_FOOTER_WORD=foo" {
+			t.Errorf("col 13 ('f'): got %v, want [FZF_CLICK_FOOTER_WORD=foo]", env)
+		}
+		term.clickFooterColumn = 7 // space between 日本語 and 中文
+		if env := term.addClickFooterWord(nil); len(env) != 0 {
+			t.Errorf("col 7 (space): got %v, want []", env)
+		}
+
+		// Leading U+3000 ideographic space in footer: 1-2:'　', 3-5:foo
+		leadTerm := &Terminal{
+			tabstop:           8,
+			footer:            []string{"\u3000foo"},
+			clickFooterLine:   1,
+			clickFooterColumn: 2,
+		}
+		if env := leadTerm.addClickFooterWord(nil); len(env) != 0 {
+			t.Errorf("col 2 (ideographic space): got %v, want []", env)
+		}
+		leadTerm.clickFooterColumn = 3
+		if env := leadTerm.addClickFooterWord(nil); len(env) != 1 || env[0] != "FZF_CLICK_FOOTER_WORD=\u3000foo" {
+			t.Errorf("col 3 ('f'): got %v, want [FZF_CLICK_FOOTER_WORD=\u3000foo]", env)
+		}
+	})
+
+	t.Run("footer emoji", func(t *testing.T) {
+		// 1-based columns: 1-2:🔍 3:' ' 4-9:Search
+		term := &Terminal{
+			tabstop:           8,
+			footer:            []string{"🔍 Search"},
+			clickFooterLine:   1,
+			clickFooterColumn: 9,
+		}
+		env := term.addClickFooterWord(nil)
+		if len(env) != 1 || env[0] != "FZF_CLICK_FOOTER_WORD=Search" {
+			t.Errorf("col 9 ('h'): got %v, want [FZF_CLICK_FOOTER_WORD=Search]", env)
+		}
+	})
+}

@@ -6301,20 +6301,24 @@ func (t *Terminal) addClickHeaderWord(env []string) []string {
 	}
 
 	colNum := t.clickHeaderColumn - 1
-	prefixWidth, prefixLength := 0, 0
+	prefixWidth := 0
+	if len(words) > 0 && words[0].prefixLength > 0 {
+		// Only awkTokenizer sets a non-zero initial prefixLength, counting leading ASCII whitespace.
+		prefixWidth = t.displayWidthWithPrefix(trimmedLine[:words[0].prefixLength], 0)
+	}
 	for idx, token := range words {
-		prefixWidth += t.displayWidthWithPrefix(trimmedLine[prefixLength:token.prefixLength], prefixWidth)
-		prefixLength = int(token.prefixLength)
-
-		word, _ := t.processTabs(token.text.ToRunes(), prefixWidth)
+		word, nextWidth := t.processTabs(token.text.ToRunes(), prefixWidth)
 		trimmed := strings.TrimRightFunc(word, unicode.IsSpace)
-		trimWidth := t.displayWidthWithPrefix(trimmed, prefixWidth)
+		trimWidth := util.StringWidth(trimmed)
 
-		// Find the position of the first non-space character in the word
-		minPos := strings.IndexFunc(trimmed, func(r rune) bool {
+		// Find the display offset of the first non-space character in the word
+		leadWidth := 0
+		if minPos := strings.IndexFunc(trimmed, func(r rune) bool {
 			return !unicode.IsSpace(r)
-		})
-		if colNum >= minPos && colNum >= prefixWidth && colNum < prefixWidth+trimWidth {
+		}); minPos > 0 {
+			leadWidth = util.StringWidth(trimmed[:minPos])
+		}
+		if colNum >= prefixWidth+leadWidth && colNum < prefixWidth+trimWidth {
 			env = append(env, fmt.Sprintf("FZF_CLICK_HEADER_WORD=%s", trimmed))
 			nth := fmt.Sprintf("FZF_CLICK_HEADER_NTH=%d", nthBase+idx+1)
 			if lineNum == len(t.header)+len(t.header0)-1 && idx == len(words)-1 {
@@ -6323,6 +6327,7 @@ func (t *Terminal) addClickHeaderWord(env []string) []string {
 			env = append(env, nth)
 			return env
 		}
+		prefixWidth = nextWidth
 	}
 	return env
 }
@@ -6336,24 +6341,31 @@ func (t *Terminal) addClickFooterWord(env []string) []string {
 
 	// NOTE: Unlike in click-header, we don't use --delimiter here, since we're
 	// only interested in the word, not nth. Does this make sense?
-	trimmed, _, _ := extractColor(t.footer[clickFooterLine], nil, nil)
-	trimmed, _ = t.processTabsStr(trimmed, 0)
-	words := Tokenize(trimmed, Delimiter{})
+	trimmedLine, _, _ := extractColor(t.footer[clickFooterLine], nil, nil)
+	trimmedLine, _ = t.processTabsStr(trimmedLine, 0)
+	words := Tokenize(trimmedLine, Delimiter{})
 	colNum := t.clickFooterColumn - 1
+	prefixWidth := 0
+	if len(words) > 0 && words[0].prefixLength > 0 {
+		prefixWidth = util.StringWidth(trimmedLine[:words[0].prefixLength])
+	}
 	for _, token := range words {
-		prefixWidth := int(token.prefixLength)
 		word := token.text.ToString()
 		trimmed := strings.TrimRightFunc(word, unicode.IsSpace)
-		trimWidth := t.displayWidthWithPrefix(trimmed, prefixWidth)
+		trimWidth := util.StringWidth(trimmed)
 
-		// Find the position of the first non-space character in the word
-		minPos := strings.IndexFunc(trimmed, func(r rune) bool {
+		// Find the display offset of the first non-space character in the word
+		leadWidth := 0
+		if minPos := strings.IndexFunc(trimmed, func(r rune) bool {
 			return !unicode.IsSpace(r)
-		})
-		if colNum >= minPos && colNum >= prefixWidth && colNum < prefixWidth+trimWidth {
+		}); minPos > 0 {
+			leadWidth = util.StringWidth(trimmed[:minPos])
+		}
+		if colNum >= prefixWidth+leadWidth && colNum < prefixWidth+trimWidth {
 			env = append(env, fmt.Sprintf("FZF_CLICK_FOOTER_WORD=%s", trimmed))
 			return env
 		}
+		prefixWidth += util.StringWidth(word)
 	}
 	return env
 }
